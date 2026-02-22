@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GLB Variant Splitter</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      background: #0a0a0a;
+      color: #e0e0e0;
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      padding: 2rem;
+    }
+    .container {
+      max-width: 640px;
+      width: 100%;
+    }
+    h1 {
+      font-size: 1.5rem;
+      font-weight: 600;
+      margin-bottom: 0.25rem;
+      color: #fff;
+    }
+    .subtitle {
+      color: #666;
+      font-size: 0.85rem;
+      margin-bottom: 2rem;
+    }
+
+    /* Drop zone */
+    #dropZone {
+      border: 2px dashed #2a2a2a;
+      border-radius: 12px;
+      padding: 3rem 2rem;
+      text-align: center;
+      cursor: pointer;
+      transition: all 0.2s;
+      background: #111;
+      position: relative;
+    }
+    #dropZone:hover, #dropZone.dragover {
+      border-color: #4a9eff;
+      background: #0d1b2a;
+    }
+    #dropZone .icon {
+      width: 48px;
+      height: 48px;
+      margin: 0 auto 0.75rem;
+      opacity: 0.4;
+    }
+    #dropZone p {
+      color: #777;
+      font-size: 0.9rem;
+    }
+    #dropZone .browse {
+      color: #4a9eff;
+    }
+    #fileInput {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      cursor: pointer;
+    }
+
+    /* Status */
+    .status {
+      margin-top: 1.5rem;
+      padding: 1rem 1.25rem;
+      background: #111;
+      border-radius: 10px;
+      border: 1px solid #1e1e1e;
+    }
+    .file-info {
+      display: flex;
+      align-items: baseline;
+      gap: 0.5rem;
+      margin-bottom: 0.75rem;
+    }
+    .file-name {
+      font-weight: 600;
+      color: #fff;
+      font-size: 0.9rem;
+    }
+    .file-size {
+      color: #555;
+      font-size: 0.75rem;
+    }
+    .progress-bar {
+      height: 3px;
+      background: #1e1e1e;
+      border-radius: 2px;
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      background: #4a9eff;
+      transition: width 0.3s ease;
+      border-radius: 2px;
+      width: 0%;
+    }
+    .progress-text {
+      color: #555;
+      font-size: 0.75rem;
+      margin-top: 0.5rem;
+    }
+
+    /* Error */
+    .error {
+      color: #ef4444;
+      margin-top: 1.25rem;
+      padding: 0.75rem 1rem;
+      background: #1a0808;
+      border: 1px solid #2a1010;
+      border-radius: 8px;
+      font-size: 0.8rem;
+    }
+
+    /* Results */
+    .results {
+      margin-top: 1.5rem;
+    }
+    .results-header {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #555;
+      margin-bottom: 0.75rem;
+    }
+    .variant-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0.65rem 1rem;
+      background: #111;
+      border: 1px solid #1e1e1e;
+      border-radius: 8px;
+      margin-bottom: 0.4rem;
+    }
+    .variant-left {
+      display: flex;
+      align-items: baseline;
+      gap: 0.5rem;
+    }
+    .variant-name {
+      font-weight: 500;
+      font-size: 0.875rem;
+    }
+    .variant-size {
+      font-size: 0.7rem;
+      color: #4ade80;
+    }
+    .btn-dl {
+      background: none;
+      border: 1px solid #2a2a2a;
+      color: #4a9eff;
+      padding: 0.3rem 0.7rem;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 0.75rem;
+      transition: all 0.15s;
+    }
+    .btn-dl:hover {
+      background: #4a9eff;
+      color: #fff;
+      border-color: #4a9eff;
+    }
+
+    /* Actions */
+    .actions {
+      margin-top: 1rem;
+      display: flex;
+      gap: 0.5rem;
+    }
+    .btn-primary {
+      flex: 1;
+      padding: 0.7rem 1.25rem;
+      background: #4a9eff;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    .btn-primary:hover { background: #3a8eef; }
+    .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-secondary {
+      padding: 0.7rem 1.25rem;
+      background: #1a1a1a;
+      color: #aaa;
+      border: 1px solid #2a2a2a;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .btn-secondary:hover { background: #222; color: #fff; }
+
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>GLB Variant Splitter</h1>
+    <p class="subtitle">Drop a GLB with KHR_materials_variants &mdash; get each variant as a separate file.</p>
+
+    <div id="dropZone">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+        <polyline points="17 8 12 3 7 8"/>
+        <line x1="12" y1="3" x2="12" y2="15"/>
+      </svg>
+      <p>Drop <strong>.glb</strong> file here or <span class="browse">browse</span></p>
+      <input type="file" id="fileInput" accept=".glb">
+    </div>
+
+    <div id="statusSection" class="status hidden">
+      <div class="file-info">
+        <span class="file-name" id="fileName"></span>
+        <span class="file-size" id="fileSize"></span>
+      </div>
+      <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+      <div class="progress-text" id="progressText">Reading file...</div>
+    </div>
+
+    <div id="errorSection" class="error hidden"></div>
+
+    <div id="resultsSection" class="results hidden">
+      <div class="results-header" id="resultsHeader"></div>
+      <div id="variantList"></div>
+      <div class="actions">
+        <button class="btn-primary" id="downloadAllBtn">Download All as ZIP</button>
+        <button class="btn-secondary" id="resetBtn">Reset</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.162.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.162.0/examples/jsm/"
+    }
+  }
+  </script>
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+    import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+
+    // --- DOM refs ---
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+    const statusSection = document.getElementById('statusSection');
+    const fileNameEl = document.getElementById('fileName');
+    const fileSizeEl = document.getElementById('fileSize');
+    const progressFill = document.getElementById('progressFill');
+    const progressText = document.getElementById('progressText');
+    const errorSection = document.getElementById('errorSection');
+    const resultsSection = document.getElementById('resultsSection');
+    const resultsHeader = document.getElementById('resultsHeader');
+    const variantList = document.getElementById('variantList');
+    const downloadAllBtn = document.getElementById('downloadAllBtn');
+    const resetBtn = document.getElementById('resetBtn');
+
+    // --- State ---
+    let exportedFiles = [];
+    let originalFileName = '';
+
+    // --- Loaders ---
+    const dracoLoader = new DRACOLoader();
+    dracoLoader.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.162.0/examples/jsm/libs/draco/gltf/');
+    const gltfLoader = new GLTFLoader();
+    gltfLoader.setDRACOLoader(dracoLoader);
+
+    // --- Helpers ---
+    function fmtSize(bytes) {
+      if (bytes < 1024) return bytes + ' B';
+      if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
+      return (bytes / 1048576).toFixed(1) + ' MB';
+    }
+
+    function setProgress(pct, text) {
+      progressFill.style.width = pct + '%';
+      progressText.textContent = text;
+    }
+
+    function showError(msg) {
+      errorSection.textContent = msg;
+      errorSection.classList.remove('hidden');
+    }
+
+    function resetUI() {
+      statusSection.classList.add('hidden');
+      resultsSection.classList.add('hidden');
+      errorSection.classList.add('hidden');
+      variantList.innerHTML = '';
+      exportedFiles = [];
+      fileInput.value = '';
+    }
+
+    // --- Drag & drop ---
+    dropZone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropZone.classList.add('dragover');
+    });
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+    dropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropZone.classList.remove('dragover');
+      if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]);
+    });
+    fileInput.addEventListener('change', (e) => {
+      if (e.target.files[0]) handleFile(e.target.files[0]);
+    });
+    downloadAllBtn.addEventListener('click', downloadAllZip);
+    resetBtn.addEventListener('click', resetUI);
+
+    // --- Core ---
+    async function handleFile(file) {
+      if (!file.name.toLowerCase().endsWith('.glb')) {
+        showError('Only .glb files are supported.');
+        return;
+      }
+
+      resetUI();
+      originalFileName = file.name.replace(/\.glb$/i, '');
+
+      // Show status
+      statusSection.classList.remove('hidden');
+      fileNameEl.textContent = file.name;
+      fileSizeEl.textContent = fmtSize(file.size);
+      setProgress(5, 'Reading file...');
+
+      try {
+        const buffer = await file.arrayBuffer();
+        setProgress(20, 'Parsing GLB...');
+
+        // Parse
+        const gltf = await new Promise((resolve, reject) => {
+          gltfLoader.parse(buffer, '', resolve, reject);
+        });
+
+        // --- Extract variant info ---
+        // Variant names from root-level extension
+        const variantsExt = gltf.userData?.gltfExtensions?.KHR_materials_variants;
+        if (!variantsExt || !variantsExt.variants || variantsExt.variants.length === 0) {
+          statusSection.classList.add('hidden');
+          showError('No KHR_materials_variants extension found in this file. Make sure your GLB contains material variants.');
+          return;
+        }
+
+        const variantNames = variantsExt.variants.map(v => v.name);
+        const parser = gltf.parser;
+
+        setProgress(30, `Found ${variantNames.length} variants. Preparing export...`);
+
+        // Collect meshes that have variant mappings
+        const variantMeshes = [];
+        gltf.scene.traverse((child) => {
+          if (!child.isMesh) return;
+          const ext = child.userData?.gltfExtensions?.KHR_materials_variants;
+          if (ext?.mappings) {
+            variantMeshes.push({
+              mesh: child,
+              originalMaterial: child.material,
+              mappings: ext.mappings
+            });
+          }
+        });
+
+        if (variantMeshes.length === 0) {
+          statusSection.classList.add('hidden');
+          showError('Variants declared but no meshes reference them.');
+          return;
+        }
+
+        // Export each variant
+        const exporter = new GLTFExporter();
+        exportedFiles = [];
+
+        for (let i = 0; i < variantNames.length; i++) {
+          const name = variantNames[i];
+          const pct = 30 + Math.round(((i + 1) / variantNames.length) * 65);
+          setProgress(pct, `Exporting "${name}" (${i + 1}/${variantNames.length})...`);
+
+          // Swap materials for this variant
+          for (const { mesh, originalMaterial, mappings } of variantMeshes) {
+            const mapping = mappings.find(m => m.variants.includes(i));
+            if (mapping) {
+              const mat = await parser.getDependency('material', mapping.material);
+              mesh.material = mat;
+            } else {
+              mesh.material = originalMaterial;
+            }
+          }
+
+          // Export as binary GLB
+          const glbData = await new Promise((resolve, reject) => {
+            exporter.parse(gltf.scene, resolve, reject, {
+              binary: true,
+              animations: gltf.animations || []
+            });
+          });
+
+          const blob = new Blob([glbData], { type: 'model/gltf-binary' });
+          exportedFiles.push({ name, blob });
+        }
+
+        // Restore originals
+        for (const { mesh, originalMaterial } of variantMeshes) {
+          mesh.material = originalMaterial;
+        }
+
+        setProgress(100, 'Done!');
+        showResults();
+
+      } catch (err) {
+        console.error(err);
+        statusSection.classList.add('hidden');
+        showError('Failed to process file: ' + err.message);
+      }
+    }
+
+    function showResults() {
+      resultsHeader.textContent = `${exportedFiles.length} variants exported`;
+      variantList.innerHTML = '';
+
+      for (const { name, blob } of exportedFiles) {
+        const row = document.createElement('div');
+        row.className = 'variant-item';
+
+        const left = document.createElement('div');
+        left.className = 'variant-left';
+
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'variant-name';
+        nameSpan.textContent = name;
+
+        const sizeSpan = document.createElement('span');
+        sizeSpan.className = 'variant-size';
+        sizeSpan.textContent = fmtSize(blob.size);
+
+        left.appendChild(nameSpan);
+        left.appendChild(sizeSpan);
+
+        const btn = document.createElement('button');
+        btn.className = 'btn-dl';
+        btn.textContent = 'Download';
+        btn.addEventListener('click', () => downloadSingle(name, blob));
+
+        row.appendChild(left);
+        row.appendChild(btn);
+        variantList.appendChild(row);
+      }
+
+      resultsSection.classList.remove('hidden');
+    }
+
+    function downloadSingle(name, blob) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name + '.glb';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    async function downloadAllZip() {
+      if (!exportedFiles.length) return;
+
+      downloadAllBtn.disabled = true;
+      downloadAllBtn.textContent = 'Creating ZIP...';
+
+      try {
+        const zip = new JSZip();
+        for (const { name, blob } of exportedFiles) {
+          zip.file(name + '.glb', blob);
+        }
+        const content = await zip.generateAsync({ type: 'blob' });
+
+        const url = URL.createObjectURL(content);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = originalFileName + '_variants.zip';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (err) {
+        showError('Failed to create ZIP: ' + err.message);
+      }
+
+      downloadAllBtn.disabled = false;
+      downloadAllBtn.textContent = 'Download All as ZIP';
+    }
+  </script>
+</body>
+</html>
