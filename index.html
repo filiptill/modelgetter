@@ -241,20 +241,7 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-  <script type="importmap">
-  {
-    "imports": {
-      "three": "https://cdn.jsdelivr.net/npm/three@0.162.0/build/three.module.js",
-      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.162.0/examples/jsm/"
-    }
-  }
-  </script>
-  <script type="module">
-    import * as THREE from 'three';
-    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-    import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-    import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-
+  <script>
     // --- DOM refs ---
     const dropZone = document.getElementById('dropZone');
     const fileInput = document.getElementById('fileInput');
@@ -273,12 +260,6 @@
     // --- State ---
     let exportedFiles = [];
     let originalFileName = '';
-
-    // --- Loaders ---
-    const dracoLoader = new DRACOLoader();
-    dracoLoader.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.162.0/examples/jsm/libs/draco/gltf/');
-    const gltfLoader = new GLTFLoader();
-    gltfLoader.setDRACOLoader(dracoLoader);
 
     // --- Helpers ---
     function fmtSize(bytes) {
@@ -304,6 +285,112 @@
       variantList.innerHTML = '';
       exportedFiles = [];
       fileInput.value = '';
+    }
+
+    // --- GLB binary manipulation ---
+    // Parses a GLB ArrayBuffer and returns { json, binData }
+    function parseGLB(buffer) {
+      const view = new DataView(buffer);
+      if (view.getUint32(0, true) !== 0x46546C67) throw new Error('Not a valid GLB file');
+      if (view.getUint32(4, true) !== 2) throw new Error('Only GLB version 2 is supported');
+
+      let offset = 12;
+      let json = null;
+      let binData = null;
+
+      while (offset < buffer.byteLength) {
+        const chunkLength = view.getUint32(offset, true);
+        const chunkType = view.getUint32(offset + 4, true);
+        const chunkData = buffer.slice(offset + 8, offset + 8 + chunkLength);
+
+        if (chunkType === 0x4E4F534A) { // JSON
+          json = JSON.parse(new TextDecoder().decode(new Uint8Array(chunkData)));
+        } else if (chunkType === 0x004E4942) { // BIN
+          binData = chunkData;
+        }
+
+        offset += 8 + chunkLength;
+      }
+
+      if (!json) throw new Error('No JSON chunk found in GLB');
+      return { json, binData };
+    }
+
+    // Packs a JSON object + optional binary chunk back into a GLB ArrayBuffer
+    function packGLB(json, binData) {
+      const jsonBytes = new TextEncoder().encode(JSON.stringify(json));
+      const jsonPaddedLen = Math.ceil(jsonBytes.length / 4) * 4;
+      const jsonPadded = new Uint8Array(jsonPaddedLen);
+      jsonPadded.fill(0x20); // pad with spaces (valid JSON whitespace)
+      jsonPadded.set(jsonBytes);
+
+      let totalLength = 12 + 8 + jsonPaddedLen;
+      let binPadded = null;
+
+      if (binData && binData.byteLength > 0) {
+        const binPaddedLen = Math.ceil(binData.byteLength / 4) * 4;
+        binPadded = new Uint8Array(binPaddedLen); // zero-padded
+        binPadded.set(new Uint8Array(binData));
+        totalLength += 8 + binPaddedLen;
+      }
+
+      const out = new Uint8Array(totalLength);
+      const view = new DataView(out.buffer);
+
+      view.setUint32(0, 0x46546C67, true); // magic
+      view.setUint32(4, 2, true);           // version
+      view.setUint32(8, totalLength, true); // total length
+
+      let offset = 12;
+      view.setUint32(offset, jsonPaddedLen, true);
+      view.setUint32(offset + 4, 0x4E4F534A, true); // JSON chunk type
+      out.set(jsonPadded, offset + 8);
+      offset += 8 + jsonPaddedLen;
+
+      if (binPadded) {
+        view.setUint32(offset, binPadded.length, true);
+        view.setUint32(offset + 4, 0x004E4942, true); // BIN chunk type
+        out.set(binPadded, offset + 8);
+      }
+
+      return out.buffer;
+    }
+
+    // Clones the glTF JSON and bakes in the given variant index,
+    // removing the KHR_materials_variants extension
+    function applyVariant(json, variantIndex) {
+      const result = JSON.parse(JSON.stringify(json));
+
+      if (result.meshes) {
+        for (const mesh of result.meshes) {
+          if (!mesh.primitives) continue;
+          for (const prim of mesh.primitives) {
+            const ext = prim.extensions && prim.extensions.KHR_materials_variants;
+            if (!ext || !ext.mappings) continue;
+
+            const mapping = ext.mappings.find(m => m.variants.includes(variantIndex));
+            if (mapping != null) prim.material = mapping.material;
+
+            delete prim.extensions.KHR_materials_variants;
+            if (Object.keys(prim.extensions).length === 0) delete prim.extensions;
+          }
+        }
+      }
+
+      if (result.extensions && result.extensions.KHR_materials_variants) {
+        delete result.extensions.KHR_materials_variants;
+        if (Object.keys(result.extensions).length === 0) delete result.extensions;
+      }
+      if (result.extensionsUsed) {
+        result.extensionsUsed = result.extensionsUsed.filter(e => e !== 'KHR_materials_variants');
+        if (!result.extensionsUsed.length) delete result.extensionsUsed;
+      }
+      if (result.extensionsRequired) {
+        result.extensionsRequired = result.extensionsRequired.filter(e => e !== 'KHR_materials_variants');
+        if (!result.extensionsRequired.length) delete result.extensionsRequired;
+      }
+
+      return result;
     }
 
     // --- Drag & drop ---
@@ -333,7 +420,6 @@
       resetUI();
       originalFileName = file.name.replace(/\.glb$/i, '');
 
-      // Show status
       statusSection.classList.remove('hidden');
       fileNameEl.textContent = file.name;
       fileSizeEl.textContent = fmtSize(file.size);
@@ -343,14 +429,9 @@
         const buffer = await file.arrayBuffer();
         setProgress(20, 'Parsing GLB...');
 
-        // Parse
-        const gltf = await new Promise((resolve, reject) => {
-          gltfLoader.parse(buffer, '', resolve, reject);
-        });
+        const { json, binData } = parseGLB(buffer);
 
-        // --- Extract variant info ---
-        // Variant names from root-level extension
-        const variantsExt = gltf.userData?.gltfExtensions?.KHR_materials_variants;
+        const variantsExt = json.extensions && json.extensions.KHR_materials_variants;
         if (!variantsExt || !variantsExt.variants || variantsExt.variants.length === 0) {
           statusSection.classList.add('hidden');
           showError('No KHR_materials_variants extension found in this file. Make sure your GLB contains material variants.');
@@ -358,32 +439,8 @@
         }
 
         const variantNames = variantsExt.variants.map(v => v.name);
-        const parser = gltf.parser;
-
         setProgress(30, `Found ${variantNames.length} variants. Preparing export...`);
 
-        // Collect meshes that have variant mappings
-        const variantMeshes = [];
-        gltf.scene.traverse((child) => {
-          if (!child.isMesh) return;
-          const ext = child.userData?.gltfExtensions?.KHR_materials_variants;
-          if (ext?.mappings) {
-            variantMeshes.push({
-              mesh: child,
-              originalMaterial: child.material,
-              mappings: ext.mappings
-            });
-          }
-        });
-
-        if (variantMeshes.length === 0) {
-          statusSection.classList.add('hidden');
-          showError('Variants declared but no meshes reference them.');
-          return;
-        }
-
-        // Export each variant
-        const exporter = new GLTFExporter();
         exportedFiles = [];
 
         for (let i = 0; i < variantNames.length; i++) {
@@ -391,32 +448,10 @@
           const pct = 30 + Math.round(((i + 1) / variantNames.length) * 65);
           setProgress(pct, `Exporting "${name}" (${i + 1}/${variantNames.length})...`);
 
-          // Swap materials for this variant
-          for (const { mesh, originalMaterial, mappings } of variantMeshes) {
-            const mapping = mappings.find(m => m.variants.includes(i));
-            if (mapping) {
-              const mat = await parser.getDependency('material', mapping.material);
-              mesh.material = mat;
-            } else {
-              mesh.material = originalMaterial;
-            }
-          }
-
-          // Export as binary GLB
-          const glbData = await new Promise((resolve, reject) => {
-            exporter.parse(gltf.scene, resolve, reject, {
-              binary: true,
-              animations: gltf.animations || []
-            });
-          });
-
+          const variantJson = applyVariant(json, i);
+          const glbData = packGLB(variantJson, binData);
           const blob = new Blob([glbData], { type: 'model/gltf-binary' });
           exportedFiles.push({ name, blob });
-        }
-
-        // Restore originals
-        for (const { mesh, originalMaterial } of variantMeshes) {
-          mesh.material = originalMaterial;
         }
 
         setProgress(100, 'Done!');
@@ -442,7 +477,7 @@
 
         const nameSpan = document.createElement('span');
         nameSpan.className = 'variant-name';
-        nameSpan.textContent = name;
+        nameSpan.textContent = name.toUpperCase();
 
         const sizeSpan = document.createElement('span');
         sizeSpan.className = 'variant-size';
@@ -468,7 +503,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = name + '.glb';
+      a.download = name.toUpperCase() + '.glb';
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -484,7 +519,7 @@
       try {
         const zip = new JSZip();
         for (const { name, blob } of exportedFiles) {
-          zip.file(name + '.glb', blob);
+          zip.file(name.toUpperCase() + '.glb', blob);
         }
         const content = await zip.generateAsync({ type: 'blob' });
 
